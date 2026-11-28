@@ -23,6 +23,18 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from jproperties import Properties
 
+
+def _make_archive_via_local_temp(source_dir: str, destination: str) -> None:
+    """Create the ZIP locally, then copy the completed file to its destination."""
+    temp_dir = tempfile.mkdtemp(prefix='minecolab_backup_')
+    try:
+        archive_base = os.path.join(temp_dir, 'backup')
+        archive_path = shutil.make_archive(archive_base, 'zip', source_dir)
+        os.makedirs(os.path.dirname(destination), exist_ok=True)
+        shutil.copy2(archive_path, destination)
+    finally:
+        shutil.rmtree(temp_dir, ignore_errors=True)
+
 try:
     from mcrcon import RCon
     MCRCON_AVAILABLE = True
@@ -886,7 +898,7 @@ class ServerManager:
             backup_name = f"{server_name}_world_{timestamp}.zip"
             backup_path = os.path.join(backups_dir, backup_name)
 
-            shutil.make_archive(backup_path[:-4], 'zip', world_path)
+            _make_archive_via_local_temp(world_path, backup_path)
             print(f"[INFO] Backup comprimido creado: {backup_path}")
 
             # Prune: mantener solo el último backup
@@ -919,14 +931,7 @@ class ServerManager:
             backup_name = f"{server_name}_full_{timestamp}.zip"
             backup_path = os.path.join(backups_dir, backup_name)
 
-            # Crear zip en /tmp/ para evitar timeout de Drive FUSE
-            tmp_zip = tempfile.NamedTemporaryFile(delete=False, suffix='.zip')
-            tmp_path = tmp_zip.name
-            tmp_zip.close()
-            base = tmp_path[:-4]  # make_archive agrega .zip
-
-            shutil.make_archive(base, 'zip', server_path)
-            shutil.move(tmp_path, backup_path)
+            _make_archive_via_local_temp(server_path, backup_path)
             print(f"[INFO] Backup completo creado: {backup_path}")
             return backup_name
         except Exception as e:
@@ -996,7 +1001,7 @@ class ServerManager:
             if os.path.exists(world_path):
                 timestamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
                 pre_restore_backup = os.path.join(backups_dir, f"{server_name}_world_{timestamp}_prerestore.zip")
-                shutil.make_archive(pre_restore_backup[:-4], 'zip', world_path)
+                _make_archive_via_local_temp(world_path, pre_restore_backup)
 
             # Eliminar mundo actual
             if os.path.exists(world_path):
@@ -1472,7 +1477,7 @@ class ServerManager:
             if os.path.exists(world_path):
                 backup_name = f'{server_name}_preupdate_{datetime.now().strftime("%Y-%m-%d_%H-%M-%S")}.zip'
                 backup_path = os.path.join(server_path, backup_name)
-                shutil.make_archive(backup_path[:-4], 'zip', world_path)
+                _make_archive_via_local_temp(world_path, backup_path)
                 steps[-1]["message"] = f"Backup comprimido creado: {backup_name}"
             else:
                 steps[-1]["message"] = "No se encontró mundo para backup"
@@ -1580,7 +1585,7 @@ class ServerManager:
             if os.path.exists(world_path):
                 backup_name = f'{server_name}_prereset_{datetime.now().strftime("%Y-%m-%d_%H-%M-%S")}.zip'
                 backup_path = os.path.join(server_path, backup_name)
-                shutil.make_archive(backup_path[:-4], 'zip', world_path)
+                _make_archive_via_local_temp(world_path, backup_path)
                 shutil.rmtree(world_path)
                 msg = f"Mundo respaldado como '{backup_name}' y eliminado"
             else:
