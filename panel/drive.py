@@ -49,7 +49,8 @@ DEFAULT_SERVER_CONFIG = {
     "java": {
         "CustomEnabled": "False",
         "version": "",
-        "build": ""
+        "build": "",
+        "required_version": 21
     }
 }
 

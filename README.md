@@ -13,6 +13,7 @@ Panel web para gestionar servidores Minecraft desde Google Colab.
 - **Backups**: Automáticos al detener el servidor, manuales, listado, restauración y eliminación
 - **Subida de mundos**: Via ZIP o carpeta completa con detección automática de level-name
 - **Actualización de PaperMC**: Desde el panel con backup automático del mundo
+- **Compatibilidad Java**: Instala la versión mínima requerida por Paper y restaura el JAR anterior si el nuevo no arranca
 - **Túnel Oracle Cloud**: Conexión SSH reversa para IP pública fija
 - **Túnel Cloudflare**: Acceso web al panel via trycloudflare.com
 - **Notificaciones del navegador**: Eventos configurables (inicio, parada, errores, backups)
@@ -34,5 +35,4 @@ Panel web para gestionar servidores Minecraft desde Google Colab.
 - **Almacenamiento**: Google Drive (Colab) o local
 - **Túneles**: Cloudflare (panel web) + Oracle Cloud SSH (Minecraft)
 - **APIs externas**: Modrinth, Hangar, PaperMC, PurpurMC, Mojang, Forge, NeoForge
-
 

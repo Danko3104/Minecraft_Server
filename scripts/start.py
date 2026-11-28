@@ -9,7 +9,11 @@ import time
 import threading
 import subprocess
 import re
+import shutil
+import tarfile
+import tempfile
 import webbrowser
+import urllib.request
 from typing import Optional
 
 # Agregar el path del proyecto para poder importar panel
@@ -127,65 +131,81 @@ def check_java_installed() -> bool:
 
 def install_java(java_version: str = "21") -> bool:
     """
-    Instala Java si no está instalado.
-    Usa Java 21 como versión principal para Minecraft 1.20.5+
-    Retorna True si éxito.
+    Instala y selecciona la versión solicitada de Java.
     """
     try:
-        # Verificar si ya está instalado y es la versión correcta
-        if check_java_installed():
-            result = subprocess.run(['java', '-version'], capture_output=True, text=True)
-            version_output = result.stderr if result.stderr else result.stdout
-            version_line = version_output.split('\n')[0]
-            print(f"[INFO] Java detectado: {version_line}")
+        java_homes = [
+            f'/usr/lib/jvm/java-{java_version}-openjdk-amd64',
+            f'/opt/minecolab/java-{java_version}'
+        ]
 
-            # Verificar si es Java 21 exactamente
-            if 'version "21' in version_line:
-                print(f"[OK] Java 21 ya está instalado")
-                # Configurar variables de entorno
-                os.environ['JAVA_HOME'] = '/usr/lib/jvm/java-21-openjdk-amd64'
-                os.environ['PATH'] = os.environ.get('JAVA_HOME', '') + '/bin:' + os.environ.get('PATH', '')
-                return True
-            else:
-                print("[INFO] Java instalado no es versión 21, instalando Java 21...")
+        def find_requested_java() -> Optional[str]:
+            for home in java_homes:
+                binary = os.path.join(home, 'bin', 'java')
+                if not os.path.isfile(binary):
+                    continue
+                result = subprocess.run([binary, '-version'], capture_output=True, text=True)
+                version_output = result.stderr if result.stderr else result.stdout
+                match = re.search(r'version "(?:1\.)?(\d+)', version_output)
+                if result.returncode == 0 and match and match.group(1) == str(java_version):
+                    return binary
+            return None
 
-        print(f"[INFO] Instalando Java 21...")
+        java_binary = find_requested_java()
+        if not java_binary:
+            print(f"[INFO] Instalando Java {java_version}...")
+            subprocess.run(['apt-get', 'update', '-qq'], capture_output=True, text=True)
+            subprocess.run(
+                ['apt-get', 'install', '-y', '-q', f'openjdk-{java_version}-jdk-headless'],
+                capture_output=True,
+                text=True
+            )
+            java_binary = find_requested_java()
 
-        # Actualizar repositorios
-        print(f"[INFO] Actualizando repositorios...")
-        subprocess.run(['apt-get', 'update', '-qq'], check=True)
+        if not java_binary:
+            print(f"[INFO] Java {java_version} no está disponible en apt; descargando Temurin...")
+            install_root = tempfile.mkdtemp(prefix=f'minecolab_java_{java_version}_')
+            archive_path = os.path.join(install_root, 'jdk.tar.gz')
+            extracted_dir = os.path.join(install_root, 'extracted')
+            os.makedirs(extracted_dir)
+            try:
+                url = (
+                    f'https://api.adoptium.net/v3/binary/latest/{java_version}/ga/'
+                    'linux/x64/jdk/hotspot/normal/eclipse'
+                )
+                download_request = urllib.request.Request(
+                    url,
+                    headers={'User-Agent': 'MineColab/1.0'}
+                )
+                with urllib.request.urlopen(download_request, timeout=300) as response:
+                    with open(archive_path, 'wb') as archive_file:
+                        shutil.copyfileobj(response, archive_file)
+                with tarfile.open(archive_path, 'r:gz') as archive:
+                    archive.extractall(extracted_dir, filter='data')
+                extracted_homes = [
+                    os.path.join(extracted_dir, name)
+                    for name in os.listdir(extracted_dir)
+                    if os.path.isdir(os.path.join(extracted_dir, name))
+                ]
+                if not extracted_homes:
+                    raise RuntimeError(f"El archivo Temurin de Java {java_version} está vacío")
+                java_home = f'/opt/minecolab/java-{java_version}'
+                os.makedirs('/opt/minecolab', exist_ok=True)
+                if os.path.exists(java_home):
+                    shutil.rmtree(java_home)
+                shutil.move(extracted_homes[0], java_home)
+            finally:
+                shutil.rmtree(install_root, ignore_errors=True)
+            java_binary = find_requested_java()
+            if not java_binary:
+                print(f"[ERROR] Java {java_version} no se pudo instalar")
+                return False
 
-        # Instalar Java 21 JDK (mejor compatibilidad que JRE)
-        print(f"[INFO] Instalando openjdk-21-jdk-headless...")
-        result = subprocess.run(
-            ['apt-get', 'install', '-y', '-q', 'openjdk-21-jdk-headless'],
-            capture_output=True,
-            text=True
-        )
-
-        if result.returncode != 0:
-            print(f"[ERROR] Error instalando Java: {result.stderr}")
-            return False
-
-        # Configurar variables de entorno para Java 21
-        os.environ['JAVA_HOME'] = '/usr/lib/jvm/java-21-openjdk-amd64'
-        os.environ['PATH'] = os.environ['JAVA_HOME'] + '/bin:' + os.environ.get('PATH', '')
-
-        # Verificar instalación
-        if check_java_installed():
-            result = subprocess.run(['java', '-version'], capture_output=True, text=True)
-            version_output = result.stderr if result.stderr else result.stdout
-            version_line = version_output.split('\n')[0]
-            print(f"[OK] Java 21 instalado correctamente: {version_line}")
-
-            # Verificar versión completa
-            result = subprocess.run(['java', '-version'], capture_output=True, text=True)
-            print(f"[INFO] {result.stderr.strip()}")
-
-            return True
-        else:
-            print("[ERROR] Java no se detecta después de la instalación")
-            return False
+        java_home = os.path.dirname(os.path.dirname(java_binary))
+        os.environ['JAVA_HOME'] = java_home
+        os.environ['PATH'] = os.path.dirname(java_binary) + os.pathsep + os.environ.get('PATH', '')
+        print(f"[OK] Java {java_version} listo: {java_binary}")
+        return True
 
     except subprocess.CalledProcessError as e:
         print(f"[ERROR] install_java: CalledProcessError - {e}")
@@ -586,6 +606,21 @@ def launch():
         error_msg = "❌ No se pudo instalar Java. Verifica tu conexión a internet."
         console.print(Panel(error_msg, title="ERROR", border_style="red"))
         return False
+    try:
+        from panel.drive import get_active_server, get_server_config
+        active_server = get_active_server()
+        if active_server:
+            java_config = get_server_config(active_server).get('java', {})
+            required_java = int(java_config.get('required_version', 21))
+            if required_java > 21 and not install_java(str(required_java)):
+                error_msg = (
+                    f"❌ Este servidor requiere Java {required_java}, "
+                    "pero no se pudo instalar."
+                )
+                console.print(Panel(error_msg, title="ERROR", border_style="red"))
+                return False
+    except (TypeError, ValueError) as e:
+        print(f"[WARNING] No se pudo leer la versión Java requerida: {e}")
     print("Java listo.")
 
     # Paso 5: Iniciar Flask

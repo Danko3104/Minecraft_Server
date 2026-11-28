@@ -195,6 +195,9 @@ class ServerManager:
             config = get_server_config(server_name)
             server_type = config.get('server_type', 'Vanilla').lower()
             server_path = self.get_server_path(server_name)
+            java_config = config.get('java', {})
+            configured_java = java_config.get('java_path')
+            java_binary = configured_java if configured_java and os.path.isfile(configured_java) else "java"
 
             # Detectar memoria disponible (Colab suele tener ~2-3G libres)
             try:
@@ -209,7 +212,7 @@ class ServerManager:
 
             # Comandos base para Java
             java_cmd = [
-                "java",
+                java_binary,
                 f"-Xms{xms}",
                 f"-Xmx{xmx}",
                 "-XX:-UseContainerSupport",
@@ -1480,11 +1483,43 @@ class ServerManager:
         """
         steps = []
         was_running = False
+        jar_backup_path = None
+        jar_was_replaced = False
+        original_server_config = None
+        required_java = 21
+        original_java_path = shutil.which('java') or 'java'
+        tmp_path = None
+        staged_jar = None
 
         try:
             server_path = self.get_server_path(server_name)
             world_path = self._get_world_path(server_name)
-            if os.path.isdir(world_path):
+            import requests
+            metadata_response = requests.get(
+                f'https://fill.papermc.io/v3/projects/paper/versions/{target_version}',
+                timeout=15
+            )
+            metadata_response.raise_for_status()
+            java_info = metadata_response.json().get('version', {}).get('java', {}).get('version', {})
+            required_java = int(java_info.get('minimum', 21))
+
+            try:
+                os.stat(server_path)
+                try:
+                    os.stat(world_path)
+                    world_exists = True
+                except FileNotFoundError:
+                    world_exists = False
+            except OSError as e:
+                if getattr(e, "errno", None) == 107:
+                    raise RuntimeError(
+                        "Google Drive no está respondiendo (Errno 107). "
+                        "No se detuvo el servidor ni se cambió Paper. "
+                        "Reconecta Drive en Colab antes de reintentar."
+                    ) from e
+                raise
+
+            if world_exists:
                 try:
                     with os.scandir(world_path) as entries:
                         next(entries, None)
@@ -1496,6 +1531,23 @@ class ServerManager:
                             "en Colab y reinicia el panel antes de reintentar."
                         ) from e
                     raise
+
+            if required_java > 21:
+                steps.append({
+                    "step": "java",
+                    "status": "active",
+                    "message": f"Instalando Java {required_java} requerido por Paper {target_version}..."
+                })
+                if progress_callback: progress_callback(steps)
+                from scripts.start import install_java
+                if not install_java(str(required_java)):
+                    raise RuntimeError(
+                        f"Paper {target_version} requiere Java {required_java}; "
+                        "no se pudo instalar. El Paper y mundo actuales no se modificaron."
+                    )
+                steps[-1]["status"] = "done"
+                steps[-1]["message"] = f"Java {required_java} listo"
+                if progress_callback: progress_callback(steps)
 
             # Paso 1: Detener servidor
             steps.append({"step": "stop", "status": "active", "message": "Deteniendo servidor..."})
@@ -1545,7 +1597,6 @@ class ServerManager:
             steps.append({"step": "download", "status": "active", "message": f"Descargando Paper {target_version}..."})
             if progress_callback: progress_callback(steps)
 
-            import requests
             # Obtener builds desde la API Fill v3
             res = requests.get(
                 f'https://fill.papermc.io/v3/projects/paper/versions/{target_version}/builds',
@@ -1572,6 +1623,7 @@ class ServerManager:
 
             tmp_jar = tempfile.NamedTemporaryFile(delete=False, suffix='.jar')
             tmp_path = tmp_jar.name
+            tmp_jar.close()
             total = int(res.headers.get('content-length', 0))
             downloaded = 0
             with open(tmp_path, 'wb') as f:
@@ -1579,13 +1631,37 @@ class ServerManager:
                     f.write(chunk)
                     downloaded += len(chunk)
 
-            # Copiar a Drive (operación rápida, local→FUSE)
+            if not zipfile.is_zipfile(tmp_path):
+                raise RuntimeError("El archivo descargado de Paper no es un JAR válido")
+
+            jar_path = os.path.join(server_path, 'paper.jar')
+            original_server_config = get_server_config(server_name)
+            if os.path.isfile(jar_path):
+                backup_file = tempfile.NamedTemporaryFile(delete=False, suffix='.jar')
+                jar_backup_path = backup_file.name
+                backup_file.close()
+                shutil.copy2(jar_path, jar_backup_path)
+
             try:
-                jar_path = os.path.join(server_path, 'paper.jar')
-                shutil.copy2(tmp_path, jar_path)
+                staged_jar = os.path.join(server_path, '.paper.jar.new')
+                shutil.copy2(tmp_path, staged_jar)
+                if not zipfile.is_zipfile(staged_jar):
+                    raise RuntimeError("El JAR de Paper quedó incompleto al copiarlo a Drive")
+                os.replace(staged_jar, jar_path)
+                staged_jar = None
+                jar_was_replaced = True
             finally:
                 if os.path.exists(tmp_path):
                     os.unlink(tmp_path)
+                    tmp_path = None
+
+            updated_config = get_server_config(server_name)
+            java_config = updated_config.setdefault('java', {})
+            java_config['required_version'] = required_java
+            java_config['java_path'] = shutil.which('java') or 'java'
+            from panel.drive import save_server_config
+            if not save_server_config(server_name, updated_config):
+                raise RuntimeError("No se pudo guardar la configuración Java del servidor")
 
             steps[-1]["status"] = "done"
             steps[-1]["message"] = f"Paper {target_version} (build {build}) descargado"
@@ -1600,16 +1676,43 @@ class ServerManager:
                 steps[-1]["message"] = "Servidor iniciado"
             else:
                 steps[-1]["status"] = "error"
-                steps[-1]["message"] = f"Error al iniciar servidor: {start_result.get('error', '')}"
+                error_output = "\n".join(start_result.get("output", []))
+                steps[-1]["message"] = (
+                    f"Error al iniciar servidor: {start_result.get('error', '')}"
+                    + (f"\n{error_output}" if error_output else "")
+                )
                 if progress_callback: progress_callback(steps)
                 raise Exception(steps[-1]["message"])
             if progress_callback: progress_callback(steps)
 
+            if jar_backup_path and os.path.exists(jar_backup_path):
+                os.unlink(jar_backup_path)
             return {"success": True, "steps": steps}
 
         except Exception as e:
             error_message = str(e)
             print(f"[ERROR] update_paper: {error_message}")
+            if jar_was_replaced:
+                jar_path = os.path.join(self.get_server_path(server_name), 'paper.jar')
+                try:
+                    if jar_backup_path and os.path.exists(jar_backup_path):
+                        restore_stage = os.path.join(self.get_server_path(server_name), '.paper.jar.restore')
+                        shutil.copy2(jar_backup_path, restore_stage)
+                        if not zipfile.is_zipfile(restore_stage):
+                            raise IOError("La copia local del JAR anterior no pasó la validación")
+                        os.replace(restore_stage, jar_path)
+                        error_message += " Se restauró el JAR anterior."
+                    elif os.path.exists(jar_path):
+                        os.remove(jar_path)
+                    if original_server_config is not None:
+                        java_config = original_server_config.setdefault('java', {})
+                        java_config.setdefault('required_version', 21)
+                        java_config['java_path'] = original_java_path
+                        from panel.drive import save_server_config
+                        save_server_config(server_name, original_server_config)
+                except OSError as rollback_error:
+                    error_message += f" No se pudo restaurar el JAR anterior: {rollback_error}"
+                jar_was_replaced = False
             if was_running and not self.is_running():
                 restart_result = self.start(server_name)
                 if not restart_result.get("success"):
@@ -1617,6 +1720,12 @@ class ServerManager:
                         f" No se pudo reiniciar el servidor anterior: "
                         f"{restart_result.get('error', 'error desconocido')}"
                     )
+            if jar_backup_path and os.path.exists(jar_backup_path):
+                os.unlink(jar_backup_path)
+            if tmp_path and os.path.exists(tmp_path):
+                os.unlink(tmp_path)
+            if staged_jar and os.path.exists(staged_jar):
+                os.unlink(staged_jar)
             steps.append({"step": "error", "status": "error", "message": error_message})
             if progress_callback: progress_callback(steps)
             return {"success": False, "error": error_message, "steps": steps}
