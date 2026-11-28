@@ -1479,14 +1479,29 @@ class ServerManager:
         Retorna steps con estado para mostrar progreso en el frontend.
         """
         steps = []
+        was_running = False
 
         try:
             server_path = self.get_server_path(server_name)
+            world_path = self._get_world_path(server_name)
+            if os.path.isdir(world_path):
+                try:
+                    with os.scandir(world_path) as entries:
+                        next(entries, None)
+                except OSError as e:
+                    if getattr(e, "errno", None) == 107:
+                        raise RuntimeError(
+                            "Google Drive perdió la conexión al leer el mundo (Errno 107). "
+                            "Paper no se ha descargado ni reemplazado. Reconecta Google Drive "
+                            "en Colab y reinicia el panel antes de reintentar."
+                        ) from e
+                    raise
 
             # Paso 1: Detener servidor
             steps.append({"step": "stop", "status": "active", "message": "Deteniendo servidor..."})
             if progress_callback: progress_callback(steps)
-            if self.is_running():
+            was_running = self.is_running()
+            if was_running:
                 self.stop()
                 time.sleep(2)
             steps[-1]["status"] = "done"
@@ -1496,11 +1511,19 @@ class ServerManager:
             # Paso 2: Backup comprimido del mundo
             steps.append({"step": "backup", "status": "active", "message": "Haciendo backup comprimido del mundo..."})
             if progress_callback: progress_callback(steps)
-            world_path = os.path.join(server_path, 'world')
             if os.path.exists(world_path):
                 backup_name = f'{server_name}_preupdate_{datetime.now().strftime("%Y-%m-%d_%H-%M-%S")}.zip'
                 backup_path = os.path.join(server_path, backup_name)
-                _make_archive_via_local_temp(world_path, backup_path)
+                try:
+                    _make_archive_via_local_temp(world_path, backup_path)
+                except OSError as e:
+                    if getattr(e, "errno", None) == 107:
+                        raise RuntimeError(
+                            "Google Drive perdió la conexión mientras se copiaba el mundo "
+                            "(Errno 107). Paper no se ha descargado ni reemplazado. "
+                            "Reconecta Google Drive en Colab y reinicia el panel antes de reintentar."
+                        ) from e
+                    raise
                 steps[-1]["message"] = f"Backup comprimido creado: {backup_name}"
             else:
                 steps[-1]["message"] = "No se encontró mundo para backup"
@@ -1585,10 +1608,18 @@ class ServerManager:
             return {"success": True, "steps": steps}
 
         except Exception as e:
-            print(f"[ERROR] update_paper: {e}")
-            steps.append({"step": "error", "status": "error", "message": str(e)})
+            error_message = str(e)
+            print(f"[ERROR] update_paper: {error_message}")
+            if was_running and not self.is_running():
+                restart_result = self.start(server_name)
+                if not restart_result.get("success"):
+                    error_message += (
+                        f" No se pudo reiniciar el servidor anterior: "
+                        f"{restart_result.get('error', 'error desconocido')}"
+                    )
+            steps.append({"step": "error", "status": "error", "message": error_message})
             if progress_callback: progress_callback(steps)
-            return {"success": False, "error": str(e), "steps": steps}
+            return {"success": False, "error": error_message, "steps": steps}
 
     def reset_world(self, server_name: str) -> Dict:
         """
