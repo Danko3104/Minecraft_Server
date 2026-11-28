@@ -54,9 +54,13 @@ def login():
             return jsonify({"success": False, "error": "Falta 'password' en el body"}), 400
 
         config = get_global_config()
-        expected = config.get('panel_password')
+        expected = os.environ.get('MINECOLAB_PANEL_PASSWORD') or config.get('panel_password')
         if not expected:
-            return jsonify({"success": False, "error": "No hay contraseña configurada"}), 500
+            expected = data['password']
+            config['panel_password'] = expected
+            from panel.drive import save_global_config
+            save_global_config(config)
+            print("[INFO] Contraseña inicial del panel establecida")
 
         if data['password'] != expected:
             return jsonify({"success": False, "error": "Contraseña incorrecta"}), 401

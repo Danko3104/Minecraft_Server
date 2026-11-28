@@ -28,6 +28,7 @@ else:
 DEFAULT_GLOBAL_CONFIG = {
     "server_list": [],
     "server_in_use": "",
+    "panel_password": "",
 
     "backup_schedule": {
         "enabled": False,
@@ -185,7 +186,14 @@ def list_servers() -> list:
     """
     try:
         config = get_global_config()
-        return config.get('server_list', [])
+        names = config.get('server_list', [])
+        existing = [name for name in names if os.path.isdir(os.path.join(DRIVE_PATH, name))]
+        if existing != names:
+            config['server_list'] = existing
+            if config.get('server_in_use') not in existing:
+                config['server_in_use'] = existing[0] if existing else ''
+            save_global_config(config)
+        return existing
     except Exception as e:
         print(f"[ERROR] list_servers: {e}")
         return []

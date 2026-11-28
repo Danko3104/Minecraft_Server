@@ -1584,6 +1584,61 @@
         let previousOnline = {};
         const SUGGESTED_COMMANDS = ['/list', '/whitelist list', '/weather clear', '/time set day', '/gamemode survival @a', '/gamemode creative @a', '/tp @p ~ ~ ~', '/kill @e[type=!player]', '/give @p diamond 1', '/difficulty peaceful'];
 
+        let panelAuthToken = localStorage.getItem('minecolab_auth_token') || '';
+        let panelAuthPromise = null;
+
+        async function ensurePanelAuth(forcePrompt = false) {
+            if (panelAuthPromise) return panelAuthPromise;
+            panelAuthPromise = (async () => {
+                if (!forcePrompt && panelAuthToken) {
+                    try {
+                        const check = await originalPanelFetch('/api/auth/check', {
+                            headers: { 'Authorization': 'Bearer ' + panelAuthToken }
+                        });
+                        if (check.ok) return true;
+                    } catch (_) {}
+                }
+
+                while (true) {
+                    const password = window.prompt('Contraseña del panel MineColab');
+                    if (password === null) return false;
+                    const response = await originalPanelFetch('/api/auth/login', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ password: password })
+                    });
+                    const data = await response.json();
+                    if (data.success && data.token) {
+                        panelAuthToken = data.token;
+                        localStorage.setItem('minecolab_auth_token', panelAuthToken);
+                        return true;
+                    }
+                    toast(data.error || 'Contraseña incorrecta', 'error');
+                }
+            })();
+            try {
+                return await panelAuthPromise;
+            } finally {
+                panelAuthPromise = null;
+            }
+        }
+
+        const originalPanelFetch = window.fetch.bind(window);
+        window.fetch = async function(input, init = {}) {
+            const url = typeof input === 'string' ? input : input.url;
+            const options = { ...init };
+            options.headers = new Headers(init.headers || (typeof input !== 'string' ? input.headers : undefined));
+            if (panelAuthToken && !url.includes('/api/auth/login')) {
+                options.headers.set('Authorization', 'Bearer ' + panelAuthToken);
+            }
+            let response = await originalPanelFetch(input, options);
+            if (response.status === 401 && !url.includes('/api/auth/login') && await ensurePanelAuth()) {
+                options.headers.set('Authorization', 'Bearer ' + panelAuthToken);
+                response = await originalPanelFetch(input, options);
+            }
+            return response;
+        };
+
         // ============ I18N / TRADUCCIONES ============
         const i18n = {
             es: {
@@ -2305,8 +2360,10 @@
 
         // ============ INIT ============
         document.addEventListener('DOMContentLoaded', () => {
-            loadServerTypes();
-            loadStatus();
+            ensurePanelAuth().finally(() => {
+                loadServerTypes();
+                loadStatus();
+            });
             statusInterval = setInterval(loadStatus, 2000);
             loadServerResources();
             resourcesInterval = setInterval(loadServerResources, 2000);
@@ -3849,7 +3906,7 @@
             .catch(function() { toast('Error de conexión', 'error'); });
         }
 
-        function confirmDeleteServer() {
+        async function confirmDeleteServer() {
             var name = state.serverName;
             if (!name) { toast('No hay servidor activo', 'error'); return; }
             if (state.running) {
@@ -3857,20 +3914,17 @@
                 return;
             }
             if (!confirm('¿Estás seguro de eliminar el servidor "' + name + '"?\n\nEsta acción eliminará TODOS los archivos permanentemente. No se puede deshacer.')) return;
-            fetch('/api/servers/' + encodeURIComponent(name), {
+            const res = await fetch('/api/servers/' + encodeURIComponent(name), {
                 method: 'DELETE'
-            })
-            .then(function(r) { return r.json(); })
-            .then(function(d) {
-                if (d.success) {
-                    toast(d.message || 'Servidor eliminado', 'success');
-                    loadStatus();
-                    loadManageServer();
-                } else {
-                    toast(d.error || 'Error al eliminar', 'error');
-                }
-            })
-            .catch(function() { toast('Error de conexión', 'error'); });
+            });
+            const d = await res.json();
+            if (d.success) {
+                toast(d.message || 'Servidor eliminado', 'success');
+                await loadStatus();
+                loadManageServer();
+            } else {
+                toast(d.error || 'Error al eliminar', 'error');
+            }
         }
 
         // ============ SETTINGS ============

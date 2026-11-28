@@ -86,12 +86,18 @@ def get_paper_versions() -> List[str]:
     """Obtiene versiones de PaperMC."""
     try:
         response = requests.get(
-            'https://api.papermc.io/v2/projects/paper',
+            'https://fill.papermc.io/v3/projects/paper',
             timeout=10
         )
         response.raise_for_status()
         data = response.json()
-        versions = data.get('versions', [])
+        grouped = data.get('versions', {})
+        versions = []
+        for values in grouped.values():
+            for value in values:
+                if not any(marker in value.lower() for marker in ('rc', 'pre', 'snapshot')):
+                    if value not in versions:
+                        versions.append(value)
         return sort_versions(versions)
     except Exception as e:
         print(f"[ERROR] get_paper_versions: {e}")
@@ -286,33 +292,27 @@ def install_paper(server_name: str, version: str, server_path: str) -> Dict:
     try:
         set_install_status(server_name, True, f"Obteniendo información de Paper {version}...")
 
-        # 1. Obtener último build
+        # 1. Obtener builds desde Fill v3
         response = requests.get(
-            f'https://api.papermc.io/v2/projects/paper/versions/{version}',
+            f'https://fill.papermc.io/v3/projects/paper/versions/{version}/builds',
             timeout=10
         )
         response.raise_for_status()
-        data = response.json()
-        builds = data.get('builds', [])
-        if not builds:
+        builds = response.json()
+        if not isinstance(builds, list) or not builds:
             return {"success": False, "error": f"No hay builds disponibles para {version}"}
-        build = builds[-1]  # Último build
-
-        set_install_status(server_name, True, f"Obteniendo detalles del build {build}...")
-
-        # 2. Obtener detalles del build
-        response = requests.get(
-            f'https://api.papermc.io/v2/projects/paper/versions/{version}/builds/{build}',
-            timeout=10
-        )
-        response.raise_for_status()
-        data = response.json()
-        jar_name = data['downloads']['application']['name']
+        stable_builds = [b for b in builds if b.get('channel') == 'STABLE']
+        build_data = stable_builds[0] if stable_builds else builds[0]
+        build = build_data['id']
+        download = build_data.get('downloads', {}).get('server:default')
+        if not download:
+            return {"success": False, "error": f"No hay JAR de servidor para {version}"}
+        jar_name = download['name']
 
         set_install_status(server_name, True, f"Descargando Paper {version} (build {build})...")
 
         # 3. Descargar JAR
-        download_url = f'https://api.papermc.io/v2/projects/paper/versions/{version}/builds/{build}/downloads/{jar_name}'
+        download_url = download['url']
         response = requests.get(download_url, stream=True, timeout=60)
         response.raise_for_status()
 

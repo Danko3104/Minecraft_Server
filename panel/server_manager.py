@@ -1406,12 +1406,18 @@ class ServerManager:
 
             import requests
             response = requests.get(
-                'https://api.papermc.io/v2/projects/paper',
+                'https://fill.papermc.io/v3/projects/paper',
                 timeout=10
             )
             response.raise_for_status()
             data = response.json()
-            all_versions = data.get('versions', [])
+            grouped = data.get('versions', {})
+            all_versions = []
+            for values in grouped.values():
+                for value in values:
+                    if not any(marker in str(value).lower() for marker in ('rc', 'pre', 'snapshot')):
+                        if value not in all_versions:
+                            all_versions.append(value)
 
             # Encontrar versión más nueva
             def parse_version(v):
@@ -1489,29 +1495,25 @@ class ServerManager:
             if progress_callback: progress_callback(steps)
 
             import requests
-            # Obtener builds
+            # Obtener builds desde la API Fill v3
             res = requests.get(
-                f'https://api.papermc.io/v2/projects/paper/versions/{target_version}',
+                f'https://fill.papermc.io/v3/projects/paper/versions/{target_version}/builds',
                 timeout=10
             )
             res.raise_for_status()
-            version_data = res.json()
-            builds = version_data.get('builds', [])
-            if not builds:
+            builds = res.json()
+            if not isinstance(builds, list) or not builds:
                 raise Exception(f"No hay builds para Paper {target_version}")
-            build = builds[-1]
-
-            # Obtener detalles del build
-            res = requests.get(
-                f'https://api.papermc.io/v2/projects/paper/versions/{target_version}/builds/{build}',
-                timeout=10
-            )
-            res.raise_for_status()
-            build_data = res.json()
-            jar_name = build_data['downloads']['application']['name']
+            stable_builds = [b for b in builds if b.get('channel') == 'STABLE']
+            build_data = stable_builds[0] if stable_builds else builds[0]
+            build = build_data['id']
+            download = build_data.get('downloads', {}).get('server:default')
+            if not download:
+                raise Exception(f"No hay JAR de servidor para Paper {target_version}")
+            jar_name = download['name']
 
             # Descargar a temp (evita timeout de Drive FUSE)
-            download_url = f'https://api.papermc.io/v2/projects/paper/versions/{target_version}/builds/{build}/downloads/{jar_name}'
+            download_url = download['url']
             steps[-1]["message"] = f"Descargando Paper {target_version} (build {build})..."
             if progress_callback: progress_callback(steps)
             res = requests.get(download_url, stream=True, timeout=120)
