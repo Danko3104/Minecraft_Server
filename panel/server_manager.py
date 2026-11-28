@@ -25,15 +25,38 @@ from jproperties import Properties
 
 
 def _make_archive_via_local_temp(source_dir: str, destination: str) -> None:
-    """Create the ZIP locally, then copy the completed file to its destination."""
-    temp_dir = tempfile.mkdtemp(prefix='minecolab_backup_')
+    """Create and verify the ZIP locally and at its destination before publishing it."""
+    local_temp_dir = tempfile.mkdtemp(prefix='minecolab_backup_')
+    destination_dir = os.path.dirname(destination)
+    partial_path = None
     try:
-        archive_base = os.path.join(temp_dir, 'backup')
+        archive_base = os.path.join(local_temp_dir, 'backup')
         archive_path = shutil.make_archive(archive_base, 'zip', source_dir)
-        os.makedirs(os.path.dirname(destination), exist_ok=True)
-        shutil.copy2(archive_path, destination)
+        with zipfile.ZipFile(archive_path, 'r') as archive:
+            damaged_file = archive.testzip()
+            if damaged_file:
+                raise IOError(f"Backup ZIP local dañado: {damaged_file}")
+
+        os.makedirs(destination_dir, exist_ok=True)
+        fd, partial_path = tempfile.mkstemp(
+            prefix='.minecolab_backup_',
+            suffix='.partial',
+            dir=destination_dir
+        )
+        os.close(fd)
+        shutil.copy2(archive_path, partial_path)
+        if os.path.getsize(archive_path) != os.path.getsize(partial_path):
+            raise IOError("El backup copiado no coincide con el tamaño original")
+        with zipfile.ZipFile(partial_path, 'r') as archive:
+            damaged_file = archive.testzip()
+            if damaged_file:
+                raise IOError(f"Backup ZIP copiado dañado: {damaged_file}")
+        os.replace(partial_path, destination)
+        partial_path = None
     finally:
-        shutil.rmtree(temp_dir, ignore_errors=True)
+        if partial_path and os.path.exists(partial_path):
+            os.remove(partial_path)
+        shutil.rmtree(local_temp_dir, ignore_errors=True)
 
 try:
     from mcrcon import RCon
