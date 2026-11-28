@@ -64,7 +64,13 @@ class ServerManager:
         Retorna la ruta del servidor.
         """
         from panel.drive import DRIVE_PATH
-        return os.path.join(DRIVE_PATH, server_name)
+        from panel.security import validate_server_name, safe_resolve
+        if not validate_server_name(server_name):
+            raise ValueError("Nombre de servidor inválido")
+        path = safe_resolve(DRIVE_PATH, server_name)
+        if not path:
+            raise ValueError("Ruta de servidor inválida")
+        return path
 
     def prepare_server_properties(self, server_name: str) -> bool:
         try:
@@ -964,7 +970,10 @@ class ServerManager:
         """
         try:
             backups_dir = self.get_backups_dir()
-            backup_path = os.path.join(backups_dir, backup_name)
+            from panel.security import safe_resolve
+            backup_path = safe_resolve(backups_dir, backup_name)
+            if not backup_path or not os.path.basename(backup_path).startswith(server_name + '_'):
+                return {"success": False, "error": "Backup inválido"}
             if not os.path.exists(backup_path):
                 return {"success": False, "error": f"Backup '{backup_name}' no encontrado"}
 
@@ -1012,7 +1021,10 @@ class ServerManager:
         """
         try:
             backups_dir = self.get_backups_dir()
-            backup_path = os.path.join(backups_dir, backup_name)
+            from panel.security import safe_resolve
+            backup_path = safe_resolve(backups_dir, backup_name)
+            if not backup_path or not os.path.basename(backup_path).startswith(server_name + '_'):
+                return {"success": False, "error": "Backup inválido"}
             if not os.path.exists(backup_path):
                 return {"success": False, "error": f"Backup '{backup_name}' no encontrado"}
             os.remove(backup_path)
@@ -1040,7 +1052,10 @@ class ServerManager:
 
     def _clean_world_dirs(self, server_path: str, names: list):
         """Limpia carpetas de mundo y archivos huérfanos del servidor."""
+        from panel.security import validate_world_name
         for name in names:
+            if not validate_world_name(name):
+                continue
             for suffix in ['', '_nether', '_the_end', '_end', '_DIM1', '_DIM-1']:
                 dim_path = os.path.join(server_path, name + suffix)
                 if os.path.exists(dim_path):
@@ -1137,6 +1152,9 @@ class ServerManager:
                                     if key.strip() == 'level-name':
                                         level_name = value.strip()
                     new_level_name = level_name
+                    from panel.security import validate_world_name
+                    if not validate_world_name(new_level_name):
+                        raise Exception("level-name inválido en el backup")
 
                     old_props = self.read_server_properties(server_name)
                     old_level_name = old_props.get('level-name', 'world')
@@ -1181,6 +1199,10 @@ class ServerManager:
                     else:
                         props = self.read_server_properties(server_name)
                         new_level_name = props.get('level-name', 'world')
+
+                    from panel.security import validate_world_name
+                    if not validate_world_name(new_level_name):
+                        raise Exception("Nombre de mundo inválido")
 
                     old_props = self.read_server_properties(server_name)
                     old_level_name = old_props.get('level-name', 'world')

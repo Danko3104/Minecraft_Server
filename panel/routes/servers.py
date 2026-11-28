@@ -814,6 +814,9 @@ def delete_server_route(server_name):
     """
     try:
         from panel.server_manager import server_manager
+        from panel.security import validate_server_name
+        if not validate_server_name(server_name):
+            return jsonify({"success": False, "error": "Nombre de servidor inválido"}), 400
 
         if server_manager.is_running() and get_active_server() == server_name:
             return jsonify({"success": False, "error": "Detén el servidor antes de eliminarlo"}), 400

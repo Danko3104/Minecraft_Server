@@ -1008,8 +1008,11 @@ def api_settings_upload_world_chunked():
         total = int(request.form.get('total', 0))
         upload_id = request.form.get('upload_id', '')
 
-        if index < 0 or total < 1 or not upload_id:
+        if index < 0 or index >= total or total < 1 or total > 10000 or not upload_id:
             return jsonify({"success": False, "error": "Parámetros inválidos"}), 400
+        from panel.security import validate_upload_id
+        if not validate_upload_id(upload_id):
+            return jsonify({"success": False, "error": "upload_id inválido"}), 400
 
         chunk_dir = os.path.join(CHUNK_DIR, upload_id)
         os.makedirs(chunk_dir, exist_ok=True)
@@ -1080,6 +1083,9 @@ def api_settings_upload_world_status():
         upload_id = request.args.get('upload_id', '')
         if not upload_id:
             return jsonify({"success": False, "error": "Falta upload_id"}), 400
+        from panel.security import validate_upload_id
+        if not validate_upload_id(upload_id):
+            return jsonify({"success": False, "error": "upload_id inválido"}), 400
 
         with _upload_lock:
             status = _upload_status.get(upload_id)
@@ -1105,6 +1111,9 @@ def api_settings_upload_world_cancel():
     try:
         upload_id = request.json.get('upload_id', '') if request.is_json else ''
         if upload_id:
+            from panel.security import validate_upload_id
+            if not validate_upload_id(upload_id):
+                return jsonify({"success": False, "error": "upload_id inválido"}), 400
             chunk_dir = os.path.join(tempfile.gettempdir(), 'minecolab_upload_chunks', upload_id)
             if os.path.isdir(chunk_dir):
                 shutil.rmtree(chunk_dir, ignore_errors=True)

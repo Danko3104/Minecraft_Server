@@ -223,10 +223,15 @@ def delete_server(server_name: str) -> dict:
     Retorna {"success": True/False, "error": "..."}
     """
     try:
+        from panel.security import validate_server_name, safe_resolve
+        if not validate_server_name(server_name):
+            return {"success": False, "error": "Nombre de servidor inválido"}
         if not server_exists(server_name):
             return {"success": False, "error": f"El servidor '{server_name}' no existe"}
 
-        server_path = os.path.join(DRIVE_PATH, server_name)
+        server_path = safe_resolve(DRIVE_PATH, server_name)
+        if not server_path:
+            return {"success": False, "error": "Ruta de servidor inválida"}
         shutil.rmtree(server_path, ignore_errors=True)
 
         config = get_global_config()

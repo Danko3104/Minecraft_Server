@@ -699,7 +699,10 @@ def uninstall_plugin():
             return jsonify({"success": False, "error": "No hay servidor activo"}), 400
 
         file_param = data['file']
-        jar_path = os.path.join(target_dir, file_param)
+        from panel.security import safe_resolve
+        jar_path = safe_resolve(target_dir, file_param)
+        if not jar_path:
+            return jsonify({"success": False, "error": "Acceso denegado"}), 403
 
         if os.path.exists(jar_path):
             os.remove(jar_path)

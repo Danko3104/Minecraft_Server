@@ -1,5 +1,23 @@
 import os
+import re
 import zipfile
+
+
+SERVER_NAME_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+WORLD_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
+UPLOAD_ID_RE = re.compile(r"^up_[A-Za-z0-9]{6,48}$")
+
+
+def validate_server_name(name: str) -> bool:
+    return bool(name and SERVER_NAME_RE.fullmatch(name))
+
+
+def validate_world_name(name: str) -> bool:
+    return bool(name and WORLD_NAME_RE.fullmatch(name))
+
+
+def validate_upload_id(upload_id: str) -> bool:
+    return bool(upload_id and UPLOAD_ID_RE.fullmatch(upload_id))
 
 
 def safe_resolve(base: str, relative_path: str) -> str | None:
