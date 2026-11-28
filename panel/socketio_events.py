@@ -14,6 +14,9 @@ def _get_secret():
 
 
 def _verify_token_from_args(data):
+    from flask import session
+    if session.get('minecolab_authenticated') is True:
+        return True
     secret = _get_secret()
     if not secret:
         return False
@@ -30,7 +33,7 @@ def _verify_token_from_args(data):
 
 
 def register_socketio_events(socketio):
-    from flask import request
+    from flask import request, session
     from flask_socketio import emit, disconnect
 
     @socketio.on('connect')
@@ -39,6 +42,8 @@ def register_socketio_events(socketio):
         token = request.args.get('token', '')
         secret = _get_secret()
         authed = False
+        if session.get('minecolab_authenticated') is True:
+            authed = True
         if secret and token:
             try:
                 jwt.decode(token, secret, algorithms=["HS256"])

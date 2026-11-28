@@ -8,7 +8,7 @@ import secrets
 from datetime import datetime, timedelta
 from functools import wraps
 import jwt
-from flask import Blueprint, jsonify, request
+from flask import Blueprint, jsonify, request, session
 
 from panel.drive import get_global_config
 
@@ -35,6 +35,10 @@ def check_token():
         return False
     except jwt.InvalidTokenError:
         return False
+
+
+def check_authentication():
+    return check_token() or session.get('minecolab_authenticated') is True
 
 
 def verify_token(f):
@@ -78,16 +82,26 @@ def login():
 
 
 @auth_bp.route('/check', methods=['GET'])
-@verify_token
 def check_auth():
     try:
-        return jsonify({"authenticated": True})
+        if check_authentication():
+            return jsonify({"authenticated": True})
+        return jsonify({"authenticated": False}), 401
     except Exception as e:
         return jsonify({"authenticated": False, "error": str(e)}), 500
 
 
+@auth_bp.route('/session', methods=['POST'])
+def create_session():
+    session.clear()
+    session['minecolab_authenticated'] = True
+    session.permanent = True
+    return jsonify({"success": True, "authenticated": True})
+
+
 @auth_bp.route('/logout', methods=['POST'])
 def logout():
+    session.clear()
     return jsonify({
         "success": True,
         "message": "Sesión cerrada correctamente"

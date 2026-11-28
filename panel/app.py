@@ -12,7 +12,7 @@ import psutil
 import threading
 from flask import Flask, jsonify, request, send_from_directory, send_file
 from flask_socketio import SocketIO, emit
-from panel.routes.auth import check_token, SECRET_KEY as JWT_SECRET_KEY
+from panel.routes.auth import auth_bp, check_token, SECRET_KEY as JWT_SECRET_KEY
 
 from panel.drive import (
     get_active_server,
@@ -50,6 +50,7 @@ socketio = SocketIO(app, cors_allowed_origins=socketio_origins, async_mode='thre
 
 # Registrar blueprints
 app.register_blueprint(servers_bp)
+app.register_blueprint(auth_bp)
 app.register_blueprint(players_bp)
 app.register_blueprint(plugins_bp)
 app.register_blueprint(files_bp)
@@ -65,6 +66,7 @@ PUBLIC_API_PATHS = [
     '/api/auth/login',
     '/api/auth/check',
     '/api/auth/logout',
+    '/api/auth/session',
     '/api/software/types',
     '/api/software/versions',
     '/api/settings/server-icon',
@@ -78,7 +80,8 @@ def require_auth():
         return
     if request.path in PUBLIC_API_PATHS:
         return
-    if not check_token():
+    from panel.routes.auth import check_authentication
+    if not check_authentication():
         return jsonify({"success": False, "error": "No autorizado"}), 401
 
 
