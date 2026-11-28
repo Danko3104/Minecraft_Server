@@ -994,8 +994,8 @@ class ServerManager:
                 shutil.rmtree(world_path)
 
             # Extraer backup zip
-            with zipfile.ZipFile(backup_path, 'r') as zf:
-                zf.extractall(world_path)
+            from panel.security import safe_extract_zip
+            safe_extract_zip(backup_path, world_path)
             print(f"[INFO] Backup '{backup_name}' restaurado para '{server_name}'")
 
             if was_running:
@@ -1097,12 +1097,8 @@ class ServerManager:
             # Extraer a temp para inspeccionar estructura
             temp_dir = tempfile.mkdtemp()
             try:
-                with zipfile.ZipFile(zip_path, 'r') as zf:
-                    for info in zf.infolist():
-                        name = info.filename.replace('\\', '/')
-                        if name.startswith('/') or '..' in name.split('/'):
-                            raise Exception(f"Zip-slip detectado: {info.filename}")
-                    zf.extractall(temp_dir)
+                from panel.security import safe_extract_zip
+                safe_extract_zip(zip_path, temp_dir)
 
                 items = [i for i in os.listdir(temp_dir) if not i.startswith('.')]
                 if not items:

@@ -13,11 +13,8 @@ def _get_base(server_name: str) -> str:
 
 def _resolve(server_name: str, rel_path: str) -> str:
     base = _get_base(server_name)
-    rel_path = rel_path.strip('/')
-    full = os.path.normpath(os.path.join(base, rel_path))
-    if full.startswith(base):
-        return full
-    return None
+    from panel.security import safe_resolve
+    return safe_resolve(base, rel_path)
 
 
 @files_bp.route('/list', methods=['GET'])

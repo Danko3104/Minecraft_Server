@@ -2,7 +2,10 @@ import os
 import json
 import shutil
 import requests
+import tempfile
+import zipfile
 from flask import Blueprint, jsonify, request
+from werkzeug.utils import secure_filename
 
 plugins_bp = Blueprint('plugins', __name__, url_prefix='/api/plugins')
 
@@ -719,20 +722,31 @@ def upload_plugin():
             return jsonify({"success": False, "error": "Falta archivo"}), 400
 
         f = request.files['file']
-        if not f.filename.endswith('.jar'):
+        filename = secure_filename(f.filename)
+        if not filename or not filename.lower().endswith('.jar'):
             return jsonify({"success": False, "error": "Solo archivos .jar"}), 400
+
+        with tempfile.NamedTemporaryFile(suffix='.jar', delete=False) as tmp:
+            tmp_path = tmp.name
+            f.save(tmp)
+        try:
+            if not zipfile.is_zipfile(tmp_path):
+                return jsonify({"success": False, "error": "El archivo no es un JAR valido"}), 400
+        finally:
+            os.unlink(tmp_path)
 
         target_dir = _get_content_dir()
         if not target_dir:
             return jsonify({"success": False, "error": "No hay servidor activo"}), 400
 
         os.makedirs(target_dir, exist_ok=True)
-        dest = os.path.join(target_dir, f.filename)
+        dest = os.path.join(target_dir, filename)
+        f.stream.seek(0)
         f.save(dest)
 
         return jsonify({
             "success": True,
-            "message": f"Archivo '{f.filename}' subido"
+            "message": f"Archivo '{filename}' subido"
         })
     except Exception as e:
         return jsonify({"success": False, "error": str(e)}), 500

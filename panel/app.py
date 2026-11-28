@@ -12,7 +12,6 @@ import psutil
 import threading
 from flask import Flask, jsonify, request, send_from_directory, send_file
 from flask_socketio import SocketIO, emit
-from flask_cors import CORS
 from panel.routes.auth import check_token, SECRET_KEY as JWT_SECRET_KEY
 
 from panel.drive import (
@@ -40,11 +39,14 @@ app = Flask(__name__)
 app.config['SECRET_KEY'] = JWT_SECRET_KEY
 app.config['MAX_CONTENT_LENGTH'] = 1024 * 1024 * 1024  # 1GB para mundos grandes
 
-# CORS habilitado para todos los orígenes (necesario para Colab)
-CORS(app, resources={r"/api/*": {"origins": "*"}})
-
 # SocketIO con async_mode='threading'
-socketio = SocketIO(app, cors_allowed_origins="*", async_mode='threading')
+_allowed_origins = os.environ.get('MINECOLAB_ALLOWED_ORIGINS', '').strip()
+socketio_origins = [
+    origin.strip()
+    for origin in _allowed_origins.split(',')
+    if origin.strip()
+] if _allowed_origins else []
+socketio = SocketIO(app, cors_allowed_origins=socketio_origins, async_mode='threading')
 
 # Registrar blueprints
 app.register_blueprint(servers_bp)
@@ -66,13 +68,6 @@ PUBLIC_API_PATHS = [
     '/api/software/types',
     '/api/software/versions',
     '/api/settings/server-icon',
-    '/api/settings/check-updates',
-    '/api/settings/check-plugin-compatibility',
-    '/api/settings/plugin-recommendations',
-    '/api/settings/property-recommendations',
-    '/api/settings/property-recommendations/apply',
-    '/api/settings/server-properties',
-    '/api/servers',
     '/api/server/chunky-progress',
 ]
 
@@ -82,22 +77,6 @@ def require_auth():
     if not request.path.startswith('/api/'):
         return
     if request.path in PUBLIC_API_PATHS:
-        return
-    if request.path.startswith('/api/players/'):
-        return
-    if request.path.startswith('/api/settings/'):
-        return
-    if request.path.startswith('/api/server/'):
-        return
-    if request.path.startswith('/api/files/'):
-        return
-    if request.path.startswith('/api/plugins/'):
-        return
-    if request.path.startswith('/api/servers/'):
-        return
-    if request.path.startswith('/api/console/'):
-        return
-    if request.method == 'GET':
         return
     if not check_token():
         return jsonify({"success": False, "error": "No autorizado"}), 401

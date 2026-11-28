@@ -911,8 +911,11 @@ def import_server_route():
         tmp_path = tmp.name
         tmp.close()
         f.save(tmp_path)
-        shutil.unpack_archive(tmp_path, server_path, 'zip')
-        os.unlink(tmp_path)
+        try:
+            from panel.security import safe_extract_zip
+            safe_extract_zip(tmp_path, server_path)
+        finally:
+            os.unlink(tmp_path)
         config = get_global_config()
         servers = config.get('server_list', [])
         if desired_name not in servers:
